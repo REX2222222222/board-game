@@ -203,7 +203,6 @@ async function enterRoom(roomId, playerName, createAsHost) {
   playersData = { [myUid]: initialPlayerObj };
   onDisconnect(myPlayerRef).remove();
 
-  // 立即渲染一次初始畫面，確保房主按鈕與自己的卡片瞬間顯示
   document.getElementById("lobby-view").classList.add("hidden");
   document.getElementById("game-workspace").classList.remove("hidden");
   document.getElementById("room-badge").classList.remove("hidden");
@@ -252,12 +251,15 @@ async function enterRoom(roomId, playerName, createAsHost) {
     renderBoard();
   });
 
+  // 監聽房間狀態，進入 playing 階段時立即掛載謎底讀取監聽器
   onValue(ref(db, `rooms/${roomId}/meta`), (snap) => {
     if (snap.exists()) {
       roomMeta = snap.val();
     }
     isHost = roomMeta.hostUid === myUid || createdRoomFlag;
-    if (roomMeta.status !== "playing") {
+    if (roomMeta.status === "playing") {
+      syncSecretListeners();
+    } else {
       clearSecretListeners();
     }
     renderBoard();
@@ -482,6 +484,8 @@ function renderBoard() {
     if (isPlaying) {
       if (isMe && !player.guessed) {
         secretText = "？？？";
+      } else if (!(uid in secretsCache)) {
+        secretText = "讀取中...";
       } else {
         secretText = secretsCache[uid] || "（未設定題目）";
       }
