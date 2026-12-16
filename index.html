@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>額頭貼紙條｜線上猜人名</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>額頭貼紙條｜線上猜人名</h1>
+    <div id="room-badge" class="badge hidden">房號：<span id="display-room-id"></span></div>
+  </header>
+
+  <!-- 畫面一：登入與建立房間 -->
+  <main id="lobby-view" class="center-box">
+    <h2>進入遊戲大廳</h2>
+    <input type="text" id="player-name" placeholder="輸入你的暱稱（最多 12 字）" maxlength="12" />
+    <div class="action-row">
+      <button id="create-room-btn" class="primary-btn">建立新房間</button>
+    </div>
+    <hr />
+    <div class="action-row">
+      <input type="text" id="room-code-input" placeholder="輸入 4 碼房號" maxlength="4" />
+      <button id="join-room-btn">加入房間</button>
+    </div>
+  </main>
+
+  <!-- 畫面二：大廳選題與牌桌主畫面 -->
+  <main id="game-workspace" class="workspace hidden">
+    <section class="board-area">
+      <!-- 開局前題庫設定區 -->
+      <div id="setup-panel" class="panel">
+        <h3>第一步：勾選你熟悉的題庫領域（系統只會從你勾選的領域出題）</h3>
+        <div id="category-checkboxes" class="checkbox-grid"></div>
+        <div class="host-controls">
+          <button id="start-game-btn" class="primary-btn hidden">全部就緒，開始發牌</button>
+          <p id="waiting-hint">等待房主開始遊戲...</p>
+        </div>
+      </div>
+
+      <!-- 玩家卡片網格 -->
+      <div id="players-grid" class="players-grid"></div>
+    </section>
+
+    <!-- 右側本地推理筆記區 -->
+    <aside class="sidebar">
+      <div class="panel full-height">
+        <h3>個人推理筆記本</h3>
+        <p class="sub-text">此區僅儲存在你的瀏覽器，其他人看不到。</p>
+        <textarea id="scratchpad" placeholder="記錄問答線索，例如：&#10;- 是男性&#10;- 現實存在的人物&#10;- 不是台灣人..."></textarea>
+        <button id="reset-room-btn" class="secondary-btn hidden">重新開局（回到選題）</button>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
