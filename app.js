@@ -18,6 +18,8 @@ const auth = getAuth(app);
 const db = getDatabase(app);
 
 let myUid = null;
+let myPlayerName = "";
+let createdRoomFlag = false;
 let currentRoomId = null;
 let isHost = false;
 let roomMeta = {};
@@ -178,16 +180,18 @@ joinBtn.onclick = async () => {
 async function enterRoom(roomId, playerName, createAsHost) {
   const cred = await signInAnonymously(auth);
   myUid = cred.user.uid;
+  myPlayerName = playerName;
+  createdRoomFlag = createAsHost;
   currentRoomId = roomId;
   isHost = createAsHost;
 
-  if (isHost) {
-    await set(ref(db, `rooms/${roomId}/meta`), { hostUid: myUid, status: "lobby" });
-    onDisconnect(ref(db, `rooms/${roomId}`)).remove();
-  }
-
   const defaultCats = Object.keys(CHARACTER_BANK);
   const myPlayerRef = ref(db, `rooms/${roomId}/players/${myUid}`);
+
+  if (createAsHost) {
+    await set(ref(db, `rooms/${roomId}/meta`), { hostUid: myUid, status: "lobby" });
+  }
+
   await set(myPlayerRef, {
     name: playerName,
     categories: defaultCats,
@@ -195,6 +199,31 @@ async function enterRoom(roomId, playerName, createAsHost) {
     guessed: false
   });
   onDisconnect(myPlayerRef).remove();
+
+  // 監聽連線狀態，瀏覽器重連後自動補回玩家資料與房主權限
+  onValue(ref(db, ".info/connected"), async (connSnap) => {
+    if (connSnap.val() === true && currentRoomId && myUid) {
+      onDisconnect(myPlayerRef).remove();
+
+      const playerSnap = await get(myPlayerRef);
+      if (!playerSnap.exists()) {
+        const selectedCats = Array.from(checkboxContainer.querySelectorAll("input:checked")).map(el => el.value);
+        await set(myPlayerRef, {
+          name: myPlayerName,
+          categories: selectedCats.length > 0 ? selectedCats : defaultCats,
+          submitted: false,
+          guessed: false
+        });
+      }
+
+      if (createdRoomFlag) {
+        const metaSnap = await get(ref(db, `rooms/${currentRoomId}/meta`));
+        if (!metaSnap.exists() || !metaSnap.val().hostUid) {
+          await set(ref(db, `rooms/${currentRoomId}/meta`), { hostUid: myUid, status: "lobby" });
+        }
+      }
+    }
+  });
 
   document.getElementById("lobby-view").classList.add("hidden");
   document.getElementById("game-workspace").classList.remove("hidden");
@@ -220,7 +249,7 @@ async function enterRoom(roomId, playerName, createAsHost) {
 
   onValue(ref(db, `rooms/${roomId}/meta`), (snap) => {
     roomMeta = snap.val() || {};
-    isHost = roomMeta.hostUid === myUid;
+    isHost = roomMeta.hostUid === myUid || createdRoomFlag;
     if (roomMeta.status !== "playing") {
       clearSecretListeners();
     }
@@ -279,6 +308,7 @@ document.getElementById("assign-targets-btn").onclick = async () => {
   const updates = {};
   updates[`rooms/${currentRoomId}/targets`] = targetsMap;
   updates[`rooms/${currentRoomId}/secrets`] = null;
+  updates[`rooms/${currentRoomId}/meta/hostUid`] = myUid;
   updates[`rooms/${currentRoomId}/meta/status`] = "writing";
   uids.forEach(uid => {
     updates[`rooms/${currentRoomId}/players/${uid}/submitted`] = false;
