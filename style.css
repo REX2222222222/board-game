@@ -11,18 +11,26 @@
 }
 
 * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-body { margin: 0; background: var(--bg); color: var(--text); }
+body { margin: 0; background: var(--bg); color: var(--text); overflow-x: hidden; }
 .hidden { display: none !important; }
 
 .topbar {
+  position: sticky; top: 0; z-index: 100;
   display: flex; justify-content: space-between; align-items: center;
-  padding: 16px 32px; background: var(--panel); border-bottom: 1px solid var(--border);
+  padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--border);
 }
-.topbar h1 { margin: 0; font-size: 1.25rem; }
-.badge { background: var(--accent); padding: 6px 14px; border-radius: 20px; font-weight: bold; }
+.topbar h1 { margin: 0; font-size: 1.2rem; }
+.badge-group {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--card); padding: 6px 12px; border-radius: 20px; border: 1px solid var(--accent);
+}
+.badge-group strong { color: #fbbf24; font-size: 1.1rem; letter-spacing: 1px; }
+.copy-btn {
+  padding: 4px 10px; font-size: 0.8rem; background: var(--accent); color: #fff; border-radius: 12px;
+}
 
 .center-box {
-  max-width: 420px; margin: 80px auto; padding: 32px;
+  max-width: 420px; margin: 70px auto; padding: 32px;
   background: var(--panel); border-radius: 12px; border: 1px solid var(--border);
 }
 .action-row { display: flex; gap: 10px; margin-top: 14px; }
@@ -30,7 +38,7 @@ input[type="text"], select {
   width: 100%; padding: 10px 14px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 1rem;
 }
-select { width: auto; min-width: 190px; cursor: pointer; }
+select { width: auto; min-width: 180px; cursor: pointer; }
 button {
   padding: 10px 18px; border-radius: 8px; border: none; cursor: pointer;
   font-weight: bold; background: #334155; color: var(--text); white-space: nowrap;
@@ -41,16 +49,19 @@ button.accent-btn { background: var(--success); color: #fff; }
 button.secondary-btn { background: #475569; width: 100%; margin-top: 12px; }
 
 .workspace {
-  display: grid; grid-template-columns: 1fr 340px; gap: 24px;
-  max-width: 1400px; margin: 24px auto; padding: 0 24px; min-height: calc(100vh - 110px);
+  display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 20px;
+  max-width: 1360px; margin: 20px auto; padding: 0 20px; min-height: calc(100vh - 100px);
+}
+@media (max-width: 960px) {
+  .workspace { grid-template-columns: 1fr; }
 }
 .panel { background: var(--panel); padding: 20px; border-radius: 12px; border: 1px solid var(--border); margin-bottom: 20px; }
 .full-height { height: 100%; display: flex; flex-direction: column; margin-bottom: 0; }
 .sub-text { color: var(--muted); font-size: 0.9rem; margin: 6px 0 12px 0; }
 
-.checkbox-grid { display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0; }
+.checkbox-grid { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0; }
 .checkbox-item {
-  background: var(--card); padding: 10px 14px; border-radius: 8px;
+  background: var(--card); padding: 8px 12px; border-radius: 8px;
   border: 1px solid var(--border); cursor: pointer; display: flex; align-items: center; gap: 8px;
 }
 .count-pill {
@@ -59,10 +70,11 @@ button.secondary-btn { background: #475569; width: 100%; margin-top: 12px; }
 }
 
 .add-bank-box {
-  margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border);
+  margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border);
 }
 .add-bank-box h4 { margin: 0 0 10px 0; font-size: 0.95rem; color: #cbd5e1; }
-.add-bank-row { display: flex; gap: 10px; align-items: center; }
+.add-bank-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.add-bank-row input[type="text"] { flex: 1; min-width: 200px; }
 
 /* 秘密出題區塊樣式 */
 .target-banner {
@@ -72,7 +84,8 @@ button.secondary-btn { background: #475569; width: 100%; margin-top: 12px; }
 .target-title { margin: 0 0 8px 0; font-size: 1.1rem; }
 .target-title strong { color: #fbbf24; font-size: 1.3rem; margin-left: 6px; }
 .target-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.writing-input-group { display: flex; gap: 10px; margin-top: 14px; }
+.writing-input-group { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.writing-input-group input[type="text"] { flex: 1; min-width: 220px; }
 .feedback-text { color: var(--success); font-size: 0.9rem; min-height: 20px; margin: 8px 0; }
 
 .submission-tracker {
@@ -88,24 +101,24 @@ button.secondary-btn { background: #475569; width: 100%; margin-top: 12px; }
 .status-pill.pending { border-color: var(--warning); color: #fcd34d; }
 
 .host-controls { margin-top: 18px; }
-.host-row { display: flex; gap: 12px; align-items: center; }
+.host-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .host-row .secondary-btn { margin-top: 0; width: auto; }
 
-.players-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
+.players-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
 .player-card {
-  background: var(--card); padding: 20px; border-radius: 12px;
+  background: var(--card); padding: 18px; border-radius: 12px;
   border: 1px solid var(--border); display: flex; flex-direction: column; justify-content: space-between;
 }
 .player-card.is-me { border: 2px solid var(--accent); }
 .secret-box {
-  margin: 18px 0; padding: 18px; background: var(--bg); border-radius: 8px;
-  text-align: center; font-size: 1.5rem; font-weight: bold; color: #fbbf24;
+  margin: 16px 0; padding: 16px; background: var(--bg); border-radius: 8px;
+  text-align: center; font-size: 1.45rem; font-weight: bold; color: #fbbf24;
 }
 .tag {
   display: inline-block; font-size: 0.75rem; padding: 3px 8px;
   background: #334155; border-radius: 6px; margin-right: 4px; margin-bottom: 4px; color: #cbd5e1;
 }
 textarea {
-  flex: 1; width: 100%; background: var(--bg); color: var(--text);
+  flex: 1; width: 100%; min-height: 240px; background: var(--bg); color: var(--text);
   border: 1px solid var(--border); border-radius: 8px; padding: 12px; resize: none; font-size: 0.95rem;
 }

@@ -30,6 +30,19 @@ const secretUnsubscribers = new Map();
 const checkboxContainer = document.getElementById("category-checkboxes");
 const categorySelect = document.getElementById("new-item-category");
 
+// 一鍵複製房號
+const copyRoomBtn = document.getElementById("copy-room-btn");
+copyRoomBtn.onclick = async () => {
+  if (!currentRoomId) return;
+  try {
+    await navigator.clipboard.writeText(currentRoomId);
+    copyRoomBtn.textContent = "已複製！";
+    setTimeout(() => { copyRoomBtn.textContent = "複製房號"; }, 1500);
+  } catch {
+    alert(`房號為：${currentRoomId}`);
+  }
+};
+
 // 初始化分類下拉選單
 Object.entries(CHARACTER_BANK).forEach(([key, info]) => {
   const option = document.createElement("option");
@@ -250,7 +263,6 @@ document.getElementById("assign-targets-btn").onclick = async () => {
     return alert("至少需要 2 位玩家才能互相出題！");
   }
 
-  // 隨機洗牌玩家順序，建立 A -> B -> C -> A 的錯位配對環
   const shuffled = [...uids];
   for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -377,14 +389,12 @@ function renderBoard() {
   document.getElementById("writing-panel").classList.toggle("hidden", !isWriting);
   document.getElementById("players-grid").classList.toggle("hidden", isWriting);
 
-  // 控制項顯示切換
   document.getElementById("assign-targets-btn").classList.toggle("hidden", !(isLobby && isHost));
   document.getElementById("lobby-waiting-hint").classList.toggle("hidden", !(isLobby && !isHost));
   document.getElementById("start-guessing-btn").classList.toggle("hidden", !(isWriting && isHost));
   document.getElementById("back-to-lobby-btn").classList.toggle("hidden", !(isWriting && isHost));
   document.getElementById("reset-room-btn").classList.toggle("hidden", !(isPlaying && isHost));
 
-  // 渲染出題階段畫面
   if (isWriting) {
     const targetPlayer = myTargetUid ? playersData[myTargetUid] : null;
     const targetNameEl = document.getElementById("target-player-name");
@@ -401,7 +411,6 @@ function renderBoard() {
       targetTagsEl.innerHTML = "";
     }
 
-    // 渲染所有玩家出題進度膠囊
     const statusListEl = document.getElementById("submission-status-list");
     statusListEl.innerHTML = "";
     let allDone = true;
@@ -420,7 +429,6 @@ function renderBoard() {
     return;
   }
 
-  // 渲染大廳與猜題階段的玩家卡片網格
   const grid = document.getElementById("players-grid");
   grid.innerHTML = "";
 
