@@ -26,16 +26,16 @@
     </div>
   </main>
 
-  <!-- 畫面二：大廳選題與牌桌主畫面 -->
+  <!-- 畫面二：遊戲主工作區 -->
   <main id="game-workspace" class="workspace hidden">
     <section class="board-area">
-      <!-- 開局前題庫設定與雲端擴充區 -->
+      <!-- 階段一：大廳宣告熟悉領域與擴充題庫 -->
       <div id="setup-panel" class="panel">
-        <h3>第一步：勾選你熟悉的題庫領域（系統只會從你勾選的領域出題）</h3>
+        <h3>第一步：勾選你熟悉的題庫領域（讓幫你出題的朋友參考）</h3>
         <div id="category-checkboxes" class="checkbox-grid"></div>
 
         <div class="add-bank-box">
-          <h4>擴充雲端題庫（所有玩家皆可新增，永久保存）</h4>
+          <h4>擴充雲端靈感題庫（所有玩家皆可新增，永久保存）</h4>
           <div class="add-bank-row">
             <select id="new-item-category"></select>
             <input type="text" id="new-item-name" placeholder="輸入新的人名或角色（最多 25 字）" maxlength="25" />
@@ -44,12 +44,38 @@
         </div>
 
         <div class="host-controls">
-          <button id="start-game-btn" class="primary-btn hidden">全部就緒，開始發牌</button>
-          <p id="waiting-hint">等待房主開始遊戲...</p>
+          <button id="assign-targets-btn" class="primary-btn hidden">第二步：分配出題對象（需至少 2 人）</button>
+          <p id="lobby-waiting-hint" class="sub-text">等待房主分配出題對象...</p>
         </div>
       </div>
 
-      <!-- 玩家卡片網格 -->
+      <!-- 階段二：秘密指定出題面板 -->
+      <div id="writing-panel" class="panel hidden">
+        <h3>秘密出題階段</h3>
+        <div class="target-banner">
+          <p class="target-title">本局你要幫這位朋友出題：<strong id="target-player-name">載入中...</strong></p>
+          <div id="target-categories-list" class="target-tags"></div>
+        </div>
+
+        <div class="writing-input-group">
+          <input type="text" id="custom-secret-input" placeholder="輸入要貼在他額頭上的人名（最多 25 字）" maxlength="25" />
+          <button id="inspire-btn" type="button">隨機抽靈感</button>
+          <button id="submit-secret-btn" type="button" class="accent-btn">送出題目</button>
+        </div>
+        <p id="submit-feedback" class="feedback-text"></p>
+
+        <div class="submission-tracker">
+          <h4>目前各玩家出題進度：</h4>
+          <div id="submission-status-list" class="status-pill-list"></div>
+        </div>
+
+        <div class="host-controls host-row">
+          <button id="start-guessing-btn" class="primary-btn hidden">全員出題完畢，正式開始猜題！</button>
+          <button id="back-to-lobby-btn" class="secondary-btn hidden">返回大廳重新分配</button>
+        </div>
+      </div>
+
+      <!-- 玩家卡片網格（大廳顯示成員，猜題階段顯示謎底） -->
       <div id="players-grid" class="players-grid"></div>
     </section>
 
@@ -59,7 +85,7 @@
         <h3>個人推理筆記本</h3>
         <p class="sub-text">此區僅儲存在你的瀏覽器，其他人看不到。</p>
         <textarea id="scratchpad" placeholder="記錄問答線索，例如：&#10;- 是男性&#10;- 現實存在的人物&#10;- 不是台灣人..."></textarea>
-        <button id="reset-room-btn" class="secondary-btn hidden">重新開局（回到選題）</button>
+        <button id="reset-room-btn" class="secondary-btn hidden">結束本局（回到大廳重新出題）</button>
       </div>
     </aside>
   </main>

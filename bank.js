@@ -49,4 +49,3 @@ export const CHARACTER_BANK = {
     items: []
   }
 };
-

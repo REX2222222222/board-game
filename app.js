@@ -24,7 +24,8 @@ let roomMeta = {};
 let playersData = {};
 let secretsCache = {};
 let cloudBankData = {};
-const subscribedSecrets = new Set();
+let myTargetUid = null;
+const secretUnsubscribers = new Map();
 
 const checkboxContainer = document.getElementById("category-checkboxes");
 const categorySelect = document.getElementById("new-item-category");
@@ -37,32 +38,18 @@ Object.entries(CHARACTER_BANK).forEach(([key, info]) => {
   categorySelect.appendChild(option);
 });
 
-// 合併靜態與雲端題庫，回傳去重後的項目清單（含出題者資訊）
+// 合併靜態與雲端題庫並去重
 function getMergedCategoryItems(categoryKey) {
-  const staticItems = (CHARACTER_BANK[categoryKey]?.items || []).map(name => ({
-    name,
-    addedBy: null
-  }));
+  const staticItems = CHARACTER_BANK[categoryKey]?.items || [];
   const cloudRaw = cloudBankData[categoryKey] || {};
   const cloudItems = Object.values(cloudRaw)
     .filter(entry => entry && typeof entry.name === "string")
-    .map(entry => ({
-      name: entry.name.trim(),
-      addedBy: entry.addedBy || null
-    }));
+    .map(entry => entry.name.trim());
 
-  const seen = new Set();
-  const merged = [];
-  for (const item of [...staticItems, ...cloudItems]) {
-    if (!seen.has(item.name)) {
-      seen.add(item.name);
-      merged.push(item);
-    }
-  }
-  return merged;
+  return Array.from(new Set([...staticItems, ...cloudItems]));
 }
 
-// 渲染分類勾選框並即時更新總題數，同時保留玩家當前的勾選狀態
+// 渲染分類勾選框並即時更新總題數
 function renderCategoryCheckboxes() {
   const previouslyChecked = new Set(
     Array.from(checkboxContainer.querySelectorAll("input:checked")).map(el => el.value)
@@ -106,7 +93,7 @@ async function handleAddCloudItem() {
   if (rawName.length > 25) return alert("名稱請勿超過 25 個字元");
 
   const existingItems = getMergedCategoryItems(categoryKey);
-  if (existingItems.some(item => item.name.toLowerCase() === rawName.toLowerCase())) {
+  if (existingItems.some(name => name.toLowerCase() === rawName.toLowerCase())) {
     return alert(`「${rawName}」已經存在於「${CHARACTER_BANK[categoryKey].label}」題庫中了！`);
   }
 
@@ -188,7 +175,12 @@ async function enterRoom(roomId, playerName, createAsHost) {
 
   const defaultCats = Object.keys(CHARACTER_BANK);
   const myPlayerRef = ref(db, `rooms/${roomId}/players/${myUid}`);
-  await set(myPlayerRef, { name: playerName, categories: defaultCats, guessed: false });
+  await set(myPlayerRef, {
+    name: playerName,
+    categories: defaultCats,
+    submitted: false,
+    guessed: false
+  });
   onDisconnect(myPlayerRef).remove();
 
   document.getElementById("lobby-view").classList.add("hidden");
@@ -196,92 +188,239 @@ async function enterRoom(roomId, playerName, createAsHost) {
   document.getElementById("room-badge").classList.remove("hidden");
   document.getElementById("display-room-id").textContent = roomId;
 
-  // 即時監聽全站雲端題庫變化
+  // 監聽全站雲端靈感題庫
   onValue(ref(db, "customBank"), (snap) => {
     cloudBankData = snap.val() || {};
     renderCategoryCheckboxes();
   });
 
+  // 監聽自己被分配到的出題對象（僅自己可讀）
+  onValue(ref(db, `rooms/${roomId}/targets/${myUid}`), (snap) => {
+    const newTarget = snap.val();
+    if (newTarget !== myTargetUid) {
+      myTargetUid = newTarget;
+      document.getElementById("custom-secret-input").value = "";
+      document.getElementById("submit-feedback").textContent = "";
+    }
+    renderBoard();
+  });
+
   onValue(ref(db, `rooms/${roomId}/meta`), (snap) => {
     roomMeta = snap.val() || {};
     isHost = roomMeta.hostUid === myUid;
+    if (roomMeta.status !== "playing") {
+      clearSecretListeners();
+    }
     renderBoard();
   });
 
   onValue(ref(db, `rooms/${roomId}/players`), (snap) => {
     playersData = snap.val() || {};
-    syncSecretListeners();
+    if (roomMeta.status === "playing") {
+      syncSecretListeners();
+    }
     renderBoard();
   });
 }
 
-// 只針對有權限讀取的節點建立獨立監聽
+function clearSecretListeners() {
+  secretUnsubscribers.forEach(unsub => unsub());
+  secretUnsubscribers.clear();
+  secretsCache = {};
+}
+
+// 僅在猜題階段監聽有權限讀取的謎底節點
 function syncSecretListeners() {
   Object.entries(playersData).forEach(([uid, player]) => {
     const canRead = uid !== myUid || player.guessed === true;
-    if (canRead && !subscribedSecrets.has(uid)) {
-      subscribedSecrets.add(uid);
-      onValue(ref(db, `rooms/${currentRoomId}/secrets/${uid}`), (snap) => {
+    if (canRead && !secretUnsubscribers.has(uid)) {
+      const unsub = onValue(ref(db, `rooms/${currentRoomId}/secrets/${uid}`), (snap) => {
         secretsCache[uid] = snap.val();
         renderBoard();
       });
+      secretUnsubscribers.set(uid, unsub);
     }
   });
 }
 
-// 房主執行混合題庫隨機發牌（優先排除出題者本人提交的題目）
-document.getElementById("start-game-btn").onclick = async () => {
-  const playerEntries = Object.entries(playersData);
-  const usedNames = new Set();
-  const assignments = {};
+// 房主執行錯位環狀配對，分配每位玩家的出題對象
+document.getElementById("assign-targets-btn").onclick = async () => {
+  const uids = Object.keys(playersData);
+  if (uids.length < 2) {
+    return alert("至少需要 2 位玩家才能互相出題！");
+  }
 
-  for (const [uid, info] of playerEntries) {
-    const cats = info.categories && info.categories.length > 0 ? info.categories : Object.keys(CHARACTER_BANK);
-    let combinedPool = [];
-    cats.forEach(c => {
-      if (CHARACTER_BANK[c]) {
-        combinedPool.push(...getMergedCategoryItems(c));
-      }
-    });
+  // 隨機洗牌玩家順序，建立 A -> B -> C -> A 的錯位配對環
+  const shuffled = [...uids];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
 
-    // 過濾掉本局已被其他人抽走的名字
-    const availablePool = combinedPool.filter(item => !usedNames.has(item.name));
-    if (availablePool.length === 0) {
-      return alert(`玩家 ${info.name} 所選分類的可用題目不足，請多勾選其他分類或新增題目！`);
-    }
-
-    // 優先從非本人提交的題目中抽取，避免抽到自己剛寫的題目
-    const nonSelfPool = availablePool.filter(item => item.addedBy !== uid);
-    const finalPool = nonSelfPool.length > 0 ? nonSelfPool : availablePool;
-
-    const chosen = finalPool[Math.floor(Math.random() * finalPool.length)].name;
-    usedNames.add(chosen);
-    assignments[uid] = chosen;
+  const targetsMap = {};
+  for (let i = 0; i < shuffled.length; i++) {
+    const writer = shuffled[i];
+    const target = shuffled[(i + 1) % shuffled.length];
+    targetsMap[writer] = target;
   }
 
   const updates = {};
-  updates[`rooms/${currentRoomId}/secrets`] = assignments;
-  updates[`rooms/${currentRoomId}/meta/status`] = "playing";
-  playerEntries.forEach(([uid]) => {
+  updates[`rooms/${currentRoomId}/targets`] = targetsMap;
+  updates[`rooms/${currentRoomId}/secrets`] = null;
+  updates[`rooms/${currentRoomId}/meta/status`] = "writing";
+  uids.forEach(uid => {
+    updates[`rooms/${currentRoomId}/players/${uid}/submitted`] = false;
     updates[`rooms/${currentRoomId}/players/${uid}/guessed`] = false;
   });
+
   await update(ref(db), updates);
 };
 
-document.getElementById("reset-room-btn").onclick = async () => {
-  secretsCache = {};
-  subscribedSecrets.clear();
-  await set(ref(db, `rooms/${currentRoomId}/secrets`), null);
-  await update(ref(db, `rooms/${currentRoomId}/meta`), { status: "lobby" });
+// 根據出題對象勾選的熟悉領域，隨機抽取一個靈感角色
+document.getElementById("inspire-btn").onclick = () => {
+  if (!myTargetUid || !playersData[myTargetUid]) return;
+  const targetPlayer = playersData[myTargetUid];
+  const cats = targetPlayer.categories && targetPlayer.categories.length > 0
+    ? targetPlayer.categories
+    : Object.keys(CHARACTER_BANK);
+
+  let pool = [];
+  cats.forEach(c => {
+    if (CHARACTER_BANK[c]) {
+      pool.push(...getMergedCategoryItems(c));
+    }
+  });
+
+  if (pool.length === 0) {
+    return alert("對方勾選的領域目前沒有內建題目，請直接手動輸入！");
+  }
+
+  const randomName = pool[Math.floor(Math.random() * pool.length)];
+  document.getElementById("custom-secret-input").value = randomName;
 };
 
-function renderBoard() {
-  const isPlaying = roomMeta.status === "playing";
-  document.getElementById("setup-panel").classList.toggle("hidden", isPlaying);
-  document.getElementById("start-game-btn").classList.toggle("hidden", !isHost);
-  document.getElementById("waiting-hint").classList.toggle("hidden", isHost);
-  document.getElementById("reset-room-btn").classList.toggle("hidden", !(isHost && isPlaying));
+// 送出為指定朋友準備的謎底
+const submitSecretBtn = document.getElementById("submit-secret-btn");
+const customSecretInput = document.getElementById("custom-secret-input");
 
+async function handleSubmitSecret() {
+  if (!myTargetUid || !playersData[myTargetUid]) {
+    return alert("找不到出題對象，請等待房主重新分配");
+  }
+  const secretName = customSecretInput.value.trim();
+  if (!secretName) return alert("請先輸入要給對方的題目人名！");
+  if (secretName.length > 25) return alert("人名請勿超過 25 個字元");
+
+  submitSecretBtn.disabled = true;
+  submitSecretBtn.textContent = "送出中...";
+  try {
+    const updates = {};
+    updates[`rooms/${currentRoomId}/secrets/${myTargetUid}`] = secretName;
+    updates[`rooms/${currentRoomId}/players/${myUid}/submitted`] = true;
+    await update(ref(db), updates);
+
+    document.getElementById("submit-feedback").textContent =
+      `已將「${secretName}」設定給 ${playersData[myTargetUid].name}（正式開始前仍可隨時修改覆蓋）`;
+  } catch (err) {
+    console.error("送出題目失敗：", err);
+    alert("送出題目失敗：" + err.message);
+  } finally {
+    submitSecretBtn.disabled = false;
+    submitSecretBtn.textContent = "送出題目";
+  }
+}
+
+submitSecretBtn.onclick = handleSubmitSecret;
+customSecretInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") handleSubmitSecret();
+});
+
+// 房主宣布全員出題完畢，進入正式猜題階段
+document.getElementById("start-guessing-btn").onclick = async () => {
+  const playerList = Object.values(playersData);
+  const allSubmitted = playerList.every(p => p.submitted === true);
+  if (!allSubmitted) {
+    if (!confirm("還有玩家尚未送出題目，確定要強制開始嗎？（未收到題目的人將顯示空白）")) {
+      return;
+    }
+  }
+  await update(ref(db), {
+    [`rooms/${currentRoomId}/meta/status`]: "playing"
+  });
+};
+
+// 返回大廳重設
+async function resetToLobby() {
+  clearSecretListeners();
+  myTargetUid = null;
+  const updates = {};
+  updates[`rooms/${currentRoomId}/secrets`] = null;
+  updates[`rooms/${currentRoomId}/targets`] = null;
+  updates[`rooms/${currentRoomId}/meta/status`] = "lobby";
+  Object.keys(playersData).forEach(uid => {
+    updates[`rooms/${currentRoomId}/players/${uid}/submitted`] = false;
+    updates[`rooms/${currentRoomId}/players/${uid}/guessed`] = false;
+  });
+  await update(ref(db), updates);
+}
+
+document.getElementById("back-to-lobby-btn").onclick = resetToLobby;
+document.getElementById("reset-room-btn").onclick = resetToLobby;
+
+function renderBoard() {
+  const status = roomMeta.status || "lobby";
+  const isLobby = status === "lobby";
+  const isWriting = status === "writing";
+  const isPlaying = status === "playing";
+
+  document.getElementById("setup-panel").classList.toggle("hidden", !isLobby);
+  document.getElementById("writing-panel").classList.toggle("hidden", !isWriting);
+  document.getElementById("players-grid").classList.toggle("hidden", isWriting);
+
+  // 控制項顯示切換
+  document.getElementById("assign-targets-btn").classList.toggle("hidden", !(isLobby && isHost));
+  document.getElementById("lobby-waiting-hint").classList.toggle("hidden", !(isLobby && !isHost));
+  document.getElementById("start-guessing-btn").classList.toggle("hidden", !(isWriting && isHost));
+  document.getElementById("back-to-lobby-btn").classList.toggle("hidden", !(isWriting && isHost));
+  document.getElementById("reset-room-btn").classList.toggle("hidden", !(isPlaying && isHost));
+
+  // 渲染出題階段畫面
+  if (isWriting) {
+    const targetPlayer = myTargetUid ? playersData[myTargetUid] : null;
+    const targetNameEl = document.getElementById("target-player-name");
+    const targetTagsEl = document.getElementById("target-categories-list");
+
+    if (targetPlayer) {
+      targetNameEl.textContent = targetPlayer.name;
+      const tagsHtml = (targetPlayer.categories || [])
+        .map(c => `<span class="tag">${CHARACTER_BANK[c]?.label || c}</span>`)
+        .join("");
+      targetTagsEl.innerHTML = `<span class="sub-text" style="margin:0;">對方熟悉的領域：</span>${tagsHtml}`;
+    } else {
+      targetNameEl.textContent = "出題對象已離開房間，請房主返回大廳重新分配";
+      targetTagsEl.innerHTML = "";
+    }
+
+    // 渲染所有玩家出題進度膠囊
+    const statusListEl = document.getElementById("submission-status-list");
+    statusListEl.innerHTML = "";
+    let allDone = true;
+    Object.entries(playersData).forEach(([uid, player]) => {
+      if (!player.submitted) allDone = false;
+      const pill = document.createElement("span");
+      pill.className = `status-pill ${player.submitted ? "done" : "pending"}`;
+      pill.textContent = `${player.name}${uid === myUid ? "（你）" : ""}：${player.submitted ? "已完成出題" : "思考中..."}`;
+      statusListEl.appendChild(pill);
+    });
+
+    const startGuessingBtn = document.getElementById("start-guessing-btn");
+    startGuessingBtn.textContent = allDone
+      ? "全員出題完畢，正式開始猜題！"
+      : "等待所有人完成出題（房主可點擊強制開始）";
+    return;
+  }
+
+  // 渲染大廳與猜題階段的玩家卡片網格
   const grid = document.getElementById("players-grid");
   grid.innerHTML = "";
 
@@ -294,12 +433,12 @@ function renderBoard() {
       .map(c => `<span class="tag">${CHARACTER_BANK[c]?.label || c}</span>`)
       .join("");
 
-    let secretText = "等待開局...";
+    let secretText = "已就緒，等待分配出題...";
     if (isPlaying) {
       if (isMe && !player.guessed) {
         secretText = "？？？";
       } else {
-        secretText = secretsCache[uid] || "讀取中...";
+        secretText = secretsCache[uid] || "（未設定題目）";
       }
     }
 

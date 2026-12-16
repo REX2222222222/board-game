@@ -3,6 +3,8 @@
   --panel: #1c2230;
   --card: #252d3f;
   --accent: #4f8cff;
+  --success: #10b981;
+  --warning: #f59e0b;
   --text: #eef2f7;
   --muted: #94a3b8;
   --border: #334155;
@@ -33,8 +35,9 @@ button {
   padding: 10px 18px; border-radius: 8px; border: none; cursor: pointer;
   font-weight: bold; background: #334155; color: var(--text); white-space: nowrap;
 }
-button:disabled { opacity: 0.6; cursor: not-allowed; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.primary-btn { background: var(--accent); color: #fff; width: 100%; }
+button.accent-btn { background: var(--success); color: #fff; }
 button.secondary-btn { background: #475569; width: 100%; margin-top: 12px; }
 
 .workspace {
@@ -43,6 +46,7 @@ button.secondary-btn { background: #475569; width: 100%; margin-top: 12px; }
 }
 .panel { background: var(--panel); padding: 20px; border-radius: 12px; border: 1px solid var(--border); margin-bottom: 20px; }
 .full-height { height: 100%; display: flex; flex-direction: column; margin-bottom: 0; }
+.sub-text { color: var(--muted); font-size: 0.9rem; margin: 6px 0 12px 0; }
 
 .checkbox-grid { display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0; }
 .checkbox-item {
@@ -59,7 +63,33 @@ button.secondary-btn { background: #475569; width: 100%; margin-top: 12px; }
 }
 .add-bank-box h4 { margin: 0 0 10px 0; font-size: 0.95rem; color: #cbd5e1; }
 .add-bank-row { display: flex; gap: 10px; align-items: center; }
+
+/* 秘密出題區塊樣式 */
+.target-banner {
+  background: var(--card); border-left: 4px solid var(--warning);
+  padding: 16px; border-radius: 8px; margin: 14px 0;
+}
+.target-title { margin: 0 0 8px 0; font-size: 1.1rem; }
+.target-title strong { color: #fbbf24; font-size: 1.3rem; margin-left: 6px; }
+.target-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.writing-input-group { display: flex; gap: 10px; margin-top: 14px; }
+.feedback-text { color: var(--success); font-size: 0.9rem; min-height: 20px; margin: 8px 0; }
+
+.submission-tracker {
+  margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);
+}
+.submission-tracker h4 { margin: 0 0 10px 0; font-size: 0.95rem; color: #cbd5e1; }
+.status-pill-list { display: flex; flex-wrap: wrap; gap: 10px; }
+.status-pill {
+  padding: 6px 12px; border-radius: 20px; font-size: 0.85rem;
+  background: var(--card); border: 1px solid var(--border);
+}
+.status-pill.done { border-color: var(--success); color: #6ee7b7; }
+.status-pill.pending { border-color: var(--warning); color: #fcd34d; }
+
 .host-controls { margin-top: 18px; }
+.host-row { display: flex; gap: 12px; align-items: center; }
+.host-row .secondary-btn { margin-top: 0; width: auto; }
 
 .players-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
 .player-card {
@@ -73,7 +103,7 @@ button.secondary-btn { background: #475569; width: 100%; margin-top: 12px; }
 }
 .tag {
   display: inline-block; font-size: 0.75rem; padding: 3px 8px;
-  background: #334155; border-radius: 6px; margin-right: 6px; margin-bottom: 4px; color: #cbd5e1;
+  background: #334155; border-radius: 6px; margin-right: 4px; margin-bottom: 4px; color: #cbd5e1;
 }
 textarea {
   flex: 1; width: 100%; background: var(--bg); color: var(--text);
