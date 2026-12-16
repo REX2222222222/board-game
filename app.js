@@ -187,18 +187,28 @@ async function enterRoom(roomId, playerName, createAsHost) {
 
   const defaultCats = Object.keys(CHARACTER_BANK);
   const myPlayerRef = ref(db, `rooms/${roomId}/players/${myUid}`);
-
-  if (createAsHost) {
-    await set(ref(db, `rooms/${roomId}/meta`), { hostUid: myUid, status: "lobby" });
-  }
-
-  await set(myPlayerRef, {
+  const initialPlayerObj = {
     name: playerName,
     categories: defaultCats,
     submitted: false,
     guessed: false
-  });
+  };
+
+  if (createAsHost) {
+    await set(ref(db, `rooms/${roomId}/meta`), { hostUid: myUid, status: "lobby" });
+    roomMeta = { hostUid: myUid, status: "lobby" };
+  }
+
+  await set(myPlayerRef, initialPlayerObj);
+  playersData = { [myUid]: initialPlayerObj };
   onDisconnect(myPlayerRef).remove();
+
+  // 立即渲染一次初始畫面，確保房主按鈕與自己的卡片瞬間顯示
+  document.getElementById("lobby-view").classList.add("hidden");
+  document.getElementById("game-workspace").classList.remove("hidden");
+  document.getElementById("room-badge").classList.remove("hidden");
+  document.getElementById("display-room-id").textContent = roomId;
+  renderBoard();
 
   // 監聽連線狀態，瀏覽器重連後自動補回玩家資料與房主權限
   onValue(ref(db, ".info/connected"), async (connSnap) => {
@@ -225,11 +235,6 @@ async function enterRoom(roomId, playerName, createAsHost) {
     }
   });
 
-  document.getElementById("lobby-view").classList.add("hidden");
-  document.getElementById("game-workspace").classList.remove("hidden");
-  document.getElementById("room-badge").classList.remove("hidden");
-  document.getElementById("display-room-id").textContent = roomId;
-
   // 監聽全站雲端靈感題庫
   onValue(ref(db, "customBank"), (snap) => {
     cloudBankData = snap.val() || {};
@@ -248,7 +253,9 @@ async function enterRoom(roomId, playerName, createAsHost) {
   });
 
   onValue(ref(db, `rooms/${roomId}/meta`), (snap) => {
-    roomMeta = snap.val() || {};
+    if (snap.exists()) {
+      roomMeta = snap.val();
+    }
     isHost = roomMeta.hostUid === myUid || createdRoomFlag;
     if (roomMeta.status !== "playing") {
       clearSecretListeners();
