@@ -19,6 +19,7 @@ const db = getDatabase(app);
 
 let myUid = null;
 let myPlayerName = "";
+let myJoinedAt = 0;
 let createdRoomFlag = false;
 let currentRoomId = null;
 let isHost = false;
@@ -31,6 +32,39 @@ const secretUnsubscribers = new Map();
 
 const checkboxContainer = document.getElementById("category-checkboxes");
 const categorySelect = document.getElementById("new-item-category");
+
+// 依加入時間排序玩家，確保所有客戶端看到一致的 1號、2號、3號 座號
+function getSortedPlayers() {
+  return Object.entries(playersData).sort(([uidA, a], [uidB, b]) => {
+    const timeA = a.joinedAt || 0;
+    const timeB = b.joinedAt || 0;
+    if (timeA !== timeB) return timeA - timeB;
+    return uidA.localeCompare(uidB);
+  });
+}
+
+// 取得指定玩家的座號（從 1 開始）
+function getSeatNumber(targetUid) {
+  const sorted = getSortedPlayers();
+  const idx = sorted.findIndex(([uid]) => uid === targetUid);
+  return idx >= 0 ? idx + 1 : 0;
+}
+
+// 計算下一位尚未猜出謎底的發問玩家 UID
+function getNextTurnUid(currentTurnUid) {
+  const sorted = getSortedPlayers();
+  if (sorted.length === 0) return "";
+  const currentIdx = sorted.findIndex(([uid]) => uid === currentTurnUid);
+  const startIdx = currentIdx >= 0 ? currentIdx : -1;
+
+  for (let step = 1; step <= sorted.length; step++) {
+    const [candidateUid, candidateInfo] = sorted[(startIdx + step) % sorted.length];
+    if (!candidateInfo.guessed) {
+      return candidateUid;
+    }
+  }
+  return "";
+}
 
 // 一鍵複製房號
 const copyRoomBtn = document.getElementById("copy-room-btn");
@@ -181,6 +215,7 @@ async function enterRoom(roomId, playerName, createAsHost) {
   const cred = await signInAnonymously(auth);
   myUid = cred.user.uid;
   myPlayerName = playerName;
+  myJoinedAt = Date.now();
   createdRoomFlag = createAsHost;
   currentRoomId = roomId;
   isHost = createAsHost;
@@ -189,14 +224,16 @@ async function enterRoom(roomId, playerName, createAsHost) {
   const myPlayerRef = ref(db, `rooms/${roomId}/players/${myUid}`);
   const initialPlayerObj = {
     name: playerName,
+    joinedAt: myJoinedAt,
     categories: defaultCats,
     submitted: false,
     guessed: false
   };
 
   if (createAsHost) {
-    await set(ref(db, `rooms/${roomId}/meta`), { hostUid: myUid, status: "lobby" });
-    roomMeta = { hostUid: myUid, status: "lobby" };
+    const initialMeta = { hostUid: myUid, status: "lobby", roundCount: 0, turnUid: "" };
+    await set(ref(db, `rooms/${roomId}/meta`), initialMeta);
+    roomMeta = initialMeta;
   }
 
   await set(myPlayerRef, initialPlayerObj);
@@ -219,6 +256,7 @@ async function enterRoom(roomId, playerName, createAsHost) {
         const selectedCats = Array.from(checkboxContainer.querySelectorAll("input:checked")).map(el => el.value);
         await set(myPlayerRef, {
           name: myPlayerName,
+          joinedAt: myJoinedAt,
           categories: selectedCats.length > 0 ? selectedCats : defaultCats,
           submitted: false,
           guessed: false
@@ -228,7 +266,12 @@ async function enterRoom(roomId, playerName, createAsHost) {
       if (createdRoomFlag) {
         const metaSnap = await get(ref(db, `rooms/${currentRoomId}/meta`));
         if (!metaSnap.exists() || !metaSnap.val().hostUid) {
-          await set(ref(db, `rooms/${currentRoomId}/meta`), { hostUid: myUid, status: "lobby" });
+          await set(ref(db, `rooms/${currentRoomId}/meta`), {
+            hostUid: myUid,
+            status: "lobby",
+            roundCount: roomMeta.roundCount || 0,
+            turnUid: ""
+          });
         }
       }
     }
@@ -240,7 +283,7 @@ async function enterRoom(roomId, playerName, createAsHost) {
     renderCategoryCheckboxes();
   });
 
-  // 監聽自己被分配到的出題對象（僅自己可讀）
+  // 監聽自己被分配到的出題對象
   onValue(ref(db, `rooms/${roomId}/targets/${myUid}`), (snap) => {
     const newTarget = snap.val();
     if (newTarget !== myTargetUid) {
@@ -251,7 +294,6 @@ async function enterRoom(roomId, playerName, createAsHost) {
     renderBoard();
   });
 
-  // 監聽房間狀態，進入 playing 階段時立即掛載謎底讀取監聽器
   onValue(ref(db, `rooms/${roomId}/meta`), (snap) => {
     if (snap.exists()) {
       roomMeta = snap.val();
@@ -294,12 +336,10 @@ function syncSecretListeners() {
   });
 }
 
-// 房主執行錯位環狀配對，分配每位玩家的出題對象
-document.getElementById("assign-targets-btn").onclick = async () => {
+// 房主在等待大廳重新洗牌座號
+document.getElementById("shuffle-seats-btn").onclick = async () => {
   const uids = Object.keys(playersData);
-  if (uids.length < 2) {
-    return alert("至少需要 2 位玩家才能互相出題！");
-  }
+  if (uids.length < 2) return alert("至少需要 2 位玩家才能洗牌座號！");
 
   const shuffled = [...uids];
   for (let i = shuffled.length - 1; i > 0; i--) {
@@ -307,19 +347,41 @@ document.getElementById("assign-targets-btn").onclick = async () => {
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
 
+  const baseTime = Date.now();
+  const updates = {};
+  shuffled.forEach((uid, index) => {
+    updates[`rooms/${currentRoomId}/players/${uid}/joinedAt`] = baseTime + index * 100;
+  });
+  await update(ref(db), updates);
+};
+
+// 房主依據座號與累計局數進行輪替配對，避免連續對同一人出題
+document.getElementById("assign-targets-btn").onclick = async () => {
+  const sorted = getSortedPlayers();
+  const n = sorted.length;
+  if (n < 2) {
+    return alert("至少需要 2 位玩家才能互相出題！");
+  }
+
+  const nextRound = (roomMeta.roundCount || 0) + 1;
+  // 依局數遞增位移量：第1局+1位、第2局+2位...（三人以上局可完全避開上一局對象）
+  const offset = ((nextRound - 1) % (n - 1)) + 1;
+
   const targetsMap = {};
-  for (let i = 0; i < shuffled.length; i++) {
-    const writer = shuffled[i];
-    const target = shuffled[(i + 1) % shuffled.length];
-    targetsMap[writer] = target;
+  for (let i = 0; i < n; i++) {
+    const writerUid = sorted[i][0];
+    const targetUid = sorted[(i + offset) % n][0];
+    targetsMap[writerUid] = targetUid;
   }
 
   const updates = {};
   updates[`rooms/${currentRoomId}/targets`] = targetsMap;
   updates[`rooms/${currentRoomId}/secrets`] = null;
   updates[`rooms/${currentRoomId}/meta/hostUid`] = myUid;
+  updates[`rooms/${currentRoomId}/meta/roundCount`] = nextRound;
+  updates[`rooms/${currentRoomId}/meta/turnUid`] = "";
   updates[`rooms/${currentRoomId}/meta/status`] = "writing";
-  uids.forEach(uid => {
+  sorted.forEach(([uid]) => {
     updates[`rooms/${currentRoomId}/players/${uid}/submitted`] = false;
     updates[`rooms/${currentRoomId}/players/${uid}/guessed`] = false;
   });
@@ -370,8 +432,9 @@ async function handleSubmitSecret() {
     updates[`rooms/${currentRoomId}/players/${myUid}/submitted`] = true;
     await update(ref(db), updates);
 
+    const targetSeat = getSeatNumber(myTargetUid);
     document.getElementById("submit-feedback").textContent =
-      `已將「${secretName}」設定給 ${playersData[myTargetUid].name}（正式開始前仍可隨時修改覆蓋）`;
+      `已將「${secretName}」設定給 ${targetSeat}號 ${playersData[myTargetUid].name}（正式開始前仍可隨時修改覆蓋）`;
   } catch (err) {
     console.error("送出題目失敗：", err);
     alert("送出題目失敗：" + err.message);
@@ -386,7 +449,7 @@ customSecretInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") handleSubmitSecret();
 });
 
-// 房主宣布全員出題完畢，進入正式猜題階段
+// 房主宣布全員出題完畢，進入正式猜題階段並由 1號 開始發問
 document.getElementById("start-guessing-btn").onclick = async () => {
   const playerList = Object.values(playersData);
   const allSubmitted = playerList.every(p => p.submitted === true);
@@ -395,18 +458,34 @@ document.getElementById("start-guessing-btn").onclick = async () => {
       return;
     }
   }
+  const sorted = getSortedPlayers();
+  const firstTurnUid = sorted[0]?.[0] || "";
+
   await update(ref(db), {
-    [`rooms/${currentRoomId}/meta/status`]: "playing"
+    [`rooms/${currentRoomId}/meta/status`]: "playing",
+    [`rooms/${currentRoomId}/meta/turnUid`]: firstTurnUid
   });
 };
 
-// 返回大廳重設
+// 推進至下一位發問玩家
+async function advanceToNextTurn() {
+  const nextUid = getNextTurnUid(roomMeta.turnUid);
+  await update(ref(db), {
+    [`rooms/${currentRoomId}/meta/turnUid`]: nextUid
+  });
+}
+
+document.getElementById("finish-turn-btn").onclick = advanceToNextTurn;
+document.getElementById("host-skip-turn-btn").onclick = advanceToNextTurn;
+
+// 返回大廳重設（保留 roundCount 以便下一局自動輪替出題對象）
 async function resetToLobby() {
   clearSecretListeners();
   myTargetUid = null;
   const updates = {};
   updates[`rooms/${currentRoomId}/secrets`] = null;
   updates[`rooms/${currentRoomId}/targets`] = null;
+  updates[`rooms/${currentRoomId}/meta/turnUid`] = "";
   updates[`rooms/${currentRoomId}/meta/status`] = "lobby";
   Object.keys(playersData).forEach(uid => {
     updates[`rooms/${currentRoomId}/players/${uid}/submitted`] = false;
@@ -423,24 +502,30 @@ function renderBoard() {
   const isLobby = status === "lobby";
   const isWriting = status === "writing";
   const isPlaying = status === "playing";
+  const sortedPlayers = getSortedPlayers();
 
   document.getElementById("setup-panel").classList.toggle("hidden", !isLobby);
   document.getElementById("writing-panel").classList.toggle("hidden", !isWriting);
+  document.getElementById("turn-panel").classList.toggle("hidden", !isPlaying);
   document.getElementById("players-grid").classList.toggle("hidden", isWriting);
 
   document.getElementById("assign-targets-btn").classList.toggle("hidden", !(isLobby && isHost));
+  document.getElementById("shuffle-seats-btn").classList.toggle("hidden", !(isLobby && isHost));
   document.getElementById("lobby-waiting-hint").classList.toggle("hidden", !(isLobby && !isHost));
   document.getElementById("start-guessing-btn").classList.toggle("hidden", !(isWriting && isHost));
   document.getElementById("back-to-lobby-btn").classList.toggle("hidden", !(isWriting && isHost));
   document.getElementById("reset-room-btn").classList.toggle("hidden", !(isPlaying && isHost));
 
+  // 渲染出題階段畫面
   if (isWriting) {
+    document.getElementById("round-indicator").textContent = `第 ${roomMeta.roundCount || 1} 局`;
     const targetPlayer = myTargetUid ? playersData[myTargetUid] : null;
     const targetNameEl = document.getElementById("target-player-name");
     const targetTagsEl = document.getElementById("target-categories-list");
 
     if (targetPlayer) {
-      targetNameEl.textContent = targetPlayer.name;
+      const targetSeat = getSeatNumber(myTargetUid);
+      targetNameEl.textContent = `${targetSeat}號 ${targetPlayer.name}`;
       const tagsHtml = (targetPlayer.categories || [])
         .map(c => `<span class="tag">${CHARACTER_BANK[c]?.label || c}</span>`)
         .join("");
@@ -453,11 +538,11 @@ function renderBoard() {
     const statusListEl = document.getElementById("submission-status-list");
     statusListEl.innerHTML = "";
     let allDone = true;
-    Object.entries(playersData).forEach(([uid, player]) => {
+    sortedPlayers.forEach(([uid, player], idx) => {
       if (!player.submitted) allDone = false;
       const pill = document.createElement("span");
       pill.className = `status-pill ${player.submitted ? "done" : "pending"}`;
-      pill.textContent = `${player.name}${uid === myUid ? "（你）" : ""}：${player.submitted ? "已完成出題" : "思考中..."}`;
+      pill.textContent = `${idx + 1}號 ${player.name}${uid === myUid ? "（你）" : ""}：${player.submitted ? "已完成出題" : "思考中..."}`;
       statusListEl.appendChild(pill);
     });
 
@@ -468,13 +553,54 @@ function renderBoard() {
     return;
   }
 
+  // 渲染猜題階段頂部的發問輪次指示列
+  if (isPlaying) {
+    const activeTurnUid = roomMeta.turnUid;
+    const activePlayer = activeTurnUid ? playersData[activeTurnUid] : null;
+    const turnDisplayEl = document.getElementById("current-turn-display");
+    const finishTurnBtn = document.getElementById("finish-turn-btn");
+    const hostSkipBtn = document.getElementById("host-skip-turn-btn");
+
+    if (activePlayer && !activePlayer.guessed) {
+      const seatNum = getSeatNumber(activeTurnUid);
+      const isMyTurn = activeTurnUid === myUid;
+      const nextUid = getNextTurnUid(activeTurnUid);
+      const nextSeat = nextUid ? getSeatNumber(nextUid) : 0;
+      const nextName = nextUid && playersData[nextUid] ? `${nextSeat}號 ${playersData[nextUid].name}` : "";
+
+      turnDisplayEl.textContent = `${seatNum}號 ${activePlayer.name}${isMyTurn ? "（輪到你發問）" : ""}`;
+      finishTurnBtn.classList.toggle("hidden", !isMyTurn);
+      if (isMyTurn && nextName) {
+        finishTurnBtn.textContent = `我發問完了，換下一位（${nextName}）`;
+      } else {
+        finishTurnBtn.textContent = "我發問完了，換下一位";
+      }
+      hostSkipBtn.classList.toggle("hidden", !(isHost && !isMyTurn));
+    } else {
+      const anyRemaining = sortedPlayers.some(([, p]) => !p.guessed);
+      if (anyRemaining) {
+        turnDisplayEl.textContent = "目前發問者已離線或完成，請房主切換下一位";
+        finishTurnBtn.classList.add("hidden");
+        hostSkipBtn.classList.toggle("hidden", !isHost);
+      } else {
+        turnDisplayEl.textContent = "全員皆已猜出謎底！本局圓滿結束";
+        finishTurnBtn.classList.add("hidden");
+        hostSkipBtn.classList.add("hidden");
+      }
+    }
+  }
+
+  // 渲染玩家卡片網格（含座號與發問中狀態）
   const grid = document.getElementById("players-grid");
   grid.innerHTML = "";
 
-  Object.entries(playersData).forEach(([uid, player]) => {
+  sortedPlayers.forEach(([uid, player], idx) => {
+    const seatNum = idx + 1;
     const isMe = uid === myUid;
+    const isCurrentTurn = isPlaying && roomMeta.turnUid === uid && !player.guessed;
+
     const card = document.createElement("div");
-    card.className = `player-card ${isMe ? "is-me" : ""}`;
+    card.className = `player-card ${isMe ? "is-me" : ""} ${isCurrentTurn ? "is-turn" : ""}`;
 
     const tagsHtml = (player.categories || [])
       .map(c => `<span class="tag">${CHARACTER_BANK[c]?.label || c}</span>`)
@@ -493,7 +619,13 @@ function renderBoard() {
 
     card.innerHTML = `
       <div>
-        <strong>${player.name} ${isMe ? "（你）" : ""}</strong>
+        <div class="card-header-row">
+          <div>
+            <span class="seat-badge">${seatNum}號</span>
+            <strong>${player.name} ${isMe ? "（你）" : ""}</strong>
+          </div>
+          ${isCurrentTurn ? `<span class="turn-badge">正在發問</span>` : ""}
+        </div>
         <div style="margin-top:8px;">${tagsHtml}</div>
       </div>
       <div class="secret-box">${secretText}</div>
@@ -502,9 +634,15 @@ function renderBoard() {
     if (isPlaying && isMe && !player.guessed) {
       const revealBtn = document.createElement("button");
       revealBtn.textContent = "我猜到了！揭曉我的身分";
-      revealBtn.onclick = () => {
+      revealBtn.onclick = async () => {
         if (confirm("確定要揭曉答案嗎？揭曉後你就會看到自己頭上的名字了。")) {
-          set(ref(db, `rooms/${currentRoomId}/players/${myUid}/guessed`), true);
+          const updates = {
+            [`rooms/${currentRoomId}/players/${myUid}/guessed`]: true
+          };
+          if (roomMeta.turnUid === myUid) {
+            updates[`rooms/${currentRoomId}/meta/turnUid`] = getNextTurnUid(myUid);
+          }
+          await update(ref(db), updates);
         }
       };
       card.appendChild(revealBtn);

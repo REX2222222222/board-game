@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>額頭貼紙條｜線上猜人名</title>
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
   <header class="topbar">
@@ -46,15 +46,19 @@
           </div>
         </div>
 
-        <div class="host-controls">
-          <button id="assign-targets-btn" class="primary-btn hidden">第二步：分配出題對象（需至少 2 人）</button>
+        <div class="host-controls host-row">
+          <button id="assign-targets-btn" class="primary-btn hidden">第二步：依座號分配出題對象（需至少 2 人）</button>
+          <button id="shuffle-seats-btn" type="button" class="secondary-btn hidden">重新洗牌座號</button>
           <p id="lobby-waiting-hint" class="sub-text">等待房主分配出題對象...</p>
         </div>
       </div>
 
       <!-- 階段二：秘密指定出題面板 -->
       <div id="writing-panel" class="panel hidden">
-        <h3>秘密出題階段</h3>
+        <div class="writing-header">
+          <h3>秘密出題階段</h3>
+          <span id="round-indicator" class="round-pill">第 1 局</span>
+        </div>
         <div class="target-banner">
           <p class="target-title">本局你要幫這位朋友出題：<strong id="target-player-name">載入中...</strong></p>
           <div id="target-categories-list" class="target-tags"></div>
@@ -78,7 +82,19 @@
         </div>
       </div>
 
-      <!-- 玩家卡片網格（大廳顯示成員，猜題階段顯示謎底） -->
+      <!-- 階段三：自由問答輪次指示面板 -->
+      <div id="turn-panel" class="panel turn-banner hidden">
+        <div class="turn-info">
+          <span class="turn-label">目前發問輪次</span>
+          <strong id="current-turn-display" class="turn-player-name">載入中...</strong>
+        </div>
+        <div class="turn-actions">
+          <button id="finish-turn-btn" type="button" class="accent-btn hidden">我發問完了，換下一位</button>
+          <button id="host-skip-turn-btn" type="button" class="secondary-btn hidden">房主代按：換下一位</button>
+        </div>
+      </div>
+
+      <!-- 玩家卡片網格（大廳顯示座號與領域，猜題階段顯示謎底與發問狀態） -->
       <div id="players-grid" class="players-grid"></div>
     </section>
 
@@ -88,11 +104,11 @@
         <h3>個人推理筆記本</h3>
         <p class="sub-text">此區僅儲存在你的瀏覽器，其他人看不到。</p>
         <textarea id="scratchpad" placeholder="記錄問答線索，例如：&#10;- 是男性&#10;- 現實存在的人物&#10;- 不是台灣人..."></textarea>
-        <button id="reset-room-btn" class="secondary-btn hidden">結束本局（回到大廳重新出題）</button>
+        <button id="reset-room-btn" class="secondary-btn hidden">結束本局（回到大廳換人出題）</button>
       </div>
     </aside>
   </main>
 
-  <script type="module" src="app.js?v=4"></script>
+  <script type="module" src="app.js?v=5"></script>
 </body>
 </html>
