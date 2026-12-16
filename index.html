@@ -29,10 +29,20 @@
   <!-- 畫面二：大廳選題與牌桌主畫面 -->
   <main id="game-workspace" class="workspace hidden">
     <section class="board-area">
-      <!-- 開局前題庫設定區 -->
+      <!-- 開局前題庫設定與雲端擴充區 -->
       <div id="setup-panel" class="panel">
         <h3>第一步：勾選你熟悉的題庫領域（系統只會從你勾選的領域出題）</h3>
         <div id="category-checkboxes" class="checkbox-grid"></div>
+
+        <div class="add-bank-box">
+          <h4>擴充雲端題庫（所有玩家皆可新增，永久保存）</h4>
+          <div class="add-bank-row">
+            <select id="new-item-category"></select>
+            <input type="text" id="new-item-name" placeholder="輸入新的人名或角色（最多 25 字）" maxlength="25" />
+            <button id="add-item-btn" type="button">新增至雲端</button>
+          </div>
+        </div>
+
         <div class="host-controls">
           <button id="start-game-btn" class="primary-btn hidden">全部就緒，開始發牌</button>
           <p id="waiting-hint">等待房主開始遊戲...</p>

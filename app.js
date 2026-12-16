@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getDatabase, ref, set, get, update, onValue, onDisconnect } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
+import { getDatabase, ref, set, get, push, update, onValue, onDisconnect } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
 import { CHARACTER_BANK } from "./bank.js";
 
 const firebaseConfig = {
@@ -23,21 +23,113 @@ let isHost = false;
 let roomMeta = {};
 let playersData = {};
 let secretsCache = {};
+let cloudBankData = {};
 const subscribedSecrets = new Set();
 
-// 初始化題庫勾選框
 const checkboxContainer = document.getElementById("category-checkboxes");
+const categorySelect = document.getElementById("new-item-category");
+
+// 初始化分類下拉選單
 Object.entries(CHARACTER_BANK).forEach(([key, info]) => {
-  const label = document.createElement("label");
-  label.className = "checkbox-item";
-  label.innerHTML = `<input type="checkbox" value="${key}" checked /> ${info.label}`;
-  checkboxContainer.appendChild(label);
+  const option = document.createElement("option");
+  option.value = key;
+  option.textContent = info.label;
+  categorySelect.appendChild(option);
 });
+
+// 合併靜態與雲端題庫，回傳去重後的項目清單（含出題者資訊）
+function getMergedCategoryItems(categoryKey) {
+  const staticItems = (CHARACTER_BANK[categoryKey]?.items || []).map(name => ({
+    name,
+    addedBy: null
+  }));
+  const cloudRaw = cloudBankData[categoryKey] || {};
+  const cloudItems = Object.values(cloudRaw)
+    .filter(entry => entry && typeof entry.name === "string")
+    .map(entry => ({
+      name: entry.name.trim(),
+      addedBy: entry.addedBy || null
+    }));
+
+  const seen = new Set();
+  const merged = [];
+  for (const item of [...staticItems, ...cloudItems]) {
+    if (!seen.has(item.name)) {
+      seen.add(item.name);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+// 渲染分類勾選框並即時更新總題數，同時保留玩家當前的勾選狀態
+function renderCategoryCheckboxes() {
+  const previouslyChecked = new Set(
+    Array.from(checkboxContainer.querySelectorAll("input:checked")).map(el => el.value)
+  );
+  const isInitialRender = checkboxContainer.children.length === 0;
+
+  checkboxContainer.innerHTML = "";
+  Object.entries(CHARACTER_BANK).forEach(([key, info]) => {
+    const totalCount = getMergedCategoryItems(key).length;
+    const isChecked = isInitialRender ? true : previouslyChecked.has(key);
+
+    const label = document.createElement("label");
+    label.className = "checkbox-item";
+    label.innerHTML = `
+      <input type="checkbox" value="${key}" ${isChecked ? "checked" : ""} />
+      <span>${info.label}</span>
+      <span class="count-pill">${totalCount} 題</span>
+    `;
+    checkboxContainer.appendChild(label);
+  });
+}
+
+renderCategoryCheckboxes();
 
 checkboxContainer.addEventListener("change", () => {
   if (!currentRoomId || !myUid) return;
   const selected = Array.from(checkboxContainer.querySelectorAll("input:checked")).map(el => el.value);
   set(ref(db, `rooms/${currentRoomId}/players/${myUid}/categories`), selected);
+});
+
+// 新增題目至雲端資料庫
+const addItemBtn = document.getElementById("add-item-btn");
+const newItemInput = document.getElementById("new-item-name");
+
+async function handleAddCloudItem() {
+  if (!myUid) return alert("請先進入房間再新增題目");
+  const categoryKey = categorySelect.value;
+  const rawName = newItemInput.value.trim();
+
+  if (!rawName) return alert("請輸入人名或角色名稱");
+  if (rawName.length > 25) return alert("名稱請勿超過 25 個字元");
+
+  const existingItems = getMergedCategoryItems(categoryKey);
+  if (existingItems.some(item => item.name.toLowerCase() === rawName.toLowerCase())) {
+    return alert(`「${rawName}」已經存在於「${CHARACTER_BANK[categoryKey].label}」題庫中了！`);
+  }
+
+  addItemBtn.disabled = true;
+  addItemBtn.textContent = "儲存中...";
+  try {
+    await push(ref(db, `customBank/${categoryKey}`), {
+      name: rawName,
+      addedBy: myUid
+    });
+    newItemInput.value = "";
+  } catch (err) {
+    console.error("新增雲端題目失敗：", err);
+    alert("新增失敗：" + err.message);
+  } finally {
+    addItemBtn.disabled = false;
+    addItemBtn.textContent = "新增至雲端";
+  }
+}
+
+addItemBtn.onclick = handleAddCloudItem;
+newItemInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") handleAddCloudItem();
 });
 
 // 建立新房間
@@ -104,6 +196,12 @@ async function enterRoom(roomId, playerName, createAsHost) {
   document.getElementById("room-badge").classList.remove("hidden");
   document.getElementById("display-room-id").textContent = roomId;
 
+  // 即時監聽全站雲端題庫變化
+  onValue(ref(db, "customBank"), (snap) => {
+    cloudBankData = snap.val() || {};
+    renderCategoryCheckboxes();
+  });
+
   onValue(ref(db, `rooms/${roomId}/meta`), (snap) => {
     roomMeta = snap.val() || {};
     isHost = roomMeta.hostUid === myUid;
@@ -131,7 +229,7 @@ function syncSecretListeners() {
   });
 }
 
-// 房主執行分領域隨機發牌
+// 房主執行混合題庫隨機發牌（優先排除出題者本人提交的題目）
 document.getElementById("start-game-btn").onclick = async () => {
   const playerEntries = Object.entries(playersData);
   const usedNames = new Set();
@@ -139,14 +237,24 @@ document.getElementById("start-game-btn").onclick = async () => {
 
   for (const [uid, info] of playerEntries) {
     const cats = info.categories && info.categories.length > 0 ? info.categories : Object.keys(CHARACTER_BANK);
-    let pool = [];
+    let combinedPool = [];
     cats.forEach(c => {
-      if (CHARACTER_BANK[c]) pool.push(...CHARACTER_BANK[c].items);
+      if (CHARACTER_BANK[c]) {
+        combinedPool.push(...getMergedCategoryItems(c));
+      }
     });
-    pool = pool.filter(name => !usedNames.has(name));
-    if (pool.length === 0) return alert(`玩家 ${info.name} 所選分類的可用題目不足，請多勾選其他分類！`);
 
-    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    // 過濾掉本局已被其他人抽走的名字
+    const availablePool = combinedPool.filter(item => !usedNames.has(item.name));
+    if (availablePool.length === 0) {
+      return alert(`玩家 ${info.name} 所選分類的可用題目不足，請多勾選其他分類或新增題目！`);
+    }
+
+    // 優先從非本人提交的題目中抽取，避免抽到自己剛寫的題目
+    const nonSelfPool = availablePool.filter(item => item.addedBy !== uid);
+    const finalPool = nonSelfPool.length > 0 ? nonSelfPool : availablePool;
+
+    const chosen = finalPool[Math.floor(Math.random() * finalPool.length)].name;
     usedNames.add(chosen);
     assignments[uid] = chosen;
   }
